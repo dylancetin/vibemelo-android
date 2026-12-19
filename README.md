@@ -9,7 +9,9 @@ A small Android app that records a vocal take and shows its notes. It runs the a
    note names on the left, a time ruler on top, and the detected key and tempo in the header. Drag to scroll,
    pinch to zoom in time, **Play** to hear the take with a moving playhead, **Record again** to replace it.
 
-One take at a time; nothing is saved between launches. Android 8.0 (API 26) or newer, 64-bit ARM.
+One take at a time; nothing is saved between launches. Leaving the app while recording ends the take and analyses
+what was recorded. The screen stays on while recording and playing. The release app has no network access.
+Android 8.0 (API 26) or newer, 64-bit ARM.
 
 ## Install with Obtainium
 
@@ -33,10 +35,11 @@ cd android
 ./gradlew :app:assembleDebug -PnitroUIAbis=x86_64   # emulator; use arm64-v8a for a phone
 ```
 
-Debug builds load the JavaScript from the dev server: run `bun run start` in the repo root and
-`adb reverse tcp:8081 tcp:8081` (or use `bun run android --device <adb-serial>`, which does all of it). If port 8081
-is taken, set `NITRO_DEV_SERVER_URL=http://localhost:<port>` for `bun run start` and launch the app with
-`adb shell am start -n io.github.dylancetin.vibemelo/.MainActivity --es NitroUIDevServerURL http://localhost:<port>`.
+Debug builds install as `io.github.dylancetin.vibemelo.debug` ("VibeMelo Debug"), next to the release app, and load
+the JavaScript from the dev server: run `bun run start` in the repo root and `adb reverse tcp:8081 tcp:8081` (or use
+`bun run android --device <adb-serial>`, which does all of it). If port 8081 is taken, set
+`NITRO_DEV_SERVER_URL=http://localhost:<port>` for `bun run start` and launch the app with
+`adb shell am start -n io.github.dylancetin.vibemelo.debug/io.github.dylancetin.vibemelo.MainActivity --es NitroUIDevServerURL http://localhost:<port>`.
 
 A release build ships arm64-v8a only (`nitroUIAbis` in `android/gradle.properties`) and bundles the JavaScript:
 
@@ -51,11 +54,12 @@ Without signing variables it is left unsigned. To sign, set `ANDROID_KEYSTORE_FI
 ### Analyse a WAV file instead of the microphone (debug builds only)
 
 ```sh
+app=io.github.dylancetin.vibemelo.debug
 adb push take.wav /data/local/tmp/take.wav
-adb shell run-as io.github.dylancetin.vibemelo sh -c 'mkdir -p files && cp /data/local/tmp/take.wav files/'
-adb shell am force-stop io.github.dylancetin.vibemelo
-adb shell am start -n io.github.dylancetin.vibemelo/.MainActivity \
-  --es wav /data/data/io.github.dylancetin.vibemelo/files/take.wav
+adb shell "run-as $app sh -c 'mkdir -p files && cp /data/local/tmp/take.wav files/'"
+adb shell am force-stop $app
+adb shell am start -n $app/io.github.dylancetin.vibemelo.MainActivity \
+  --es wav /data/data/$app/files/take.wav
 ```
 
 Release builds ignore the extra.
@@ -67,11 +71,14 @@ git tag v0.1.0 && git push --tags
 ```
 
 The [Release workflow](.github/workflows/release.yml) builds the arm64-v8a APK, signs it with the keystore from the
-repository secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
-`ANDROID_KEY_PASSWORD`), checks the signing certificate's fingerprint, and publishes a GitHub Release with the APK as
-its only asset. `versionName` is the tag without the `v`; `versionCode` is `major*10000 + minor*100 + patch`, so minor
-and patch stay below 100. Running the workflow by hand (*Actions → Release → Run workflow*) makes a signed test build
-and uploads it as a workflow artifact without creating a release.
+repository secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`) and the key alias
+from the repository variable `ANDROID_KEY_ALIAS`, checks the signing certificate's fingerprint and that the APK asks
+for no network access, and publishes a GitHub Release with the APK as its only asset. The build job holds the secrets
+with read-only repository access; a separate publish job, which can write releases, gets only the APK. Re-running a
+tag's workflow replaces the APK of the existing release (or publishes the draft a failed upload left). `versionName`
+is the tag without the `v`; `versionCode` is `major*10000 + minor*100 + patch`, so minor and patch stay below 100, and
+versionCode may not pass 2,100,000,000 (Android's limit). Running the workflow by hand (*Actions → Release → Run
+workflow*) makes a signed test build and uploads it as a workflow artifact without creating a release.
 
 ## How it is put together
 

@@ -2,13 +2,15 @@ name: Release
 
 # A pushed tag vMAJOR.MINOR.PATCH builds, signs and publishes the APK as a GitHub Release (Obtainium installs from it).
 # A manual run (workflow_dispatch) builds and signs the same way and uploads the APK as a workflow artifact only.
+#
+# The build job holds the signing secrets and can only read the repository; the publish job can write releases but
+# never sees a secret. It runs for tags only and takes the APK from the build job's artifact.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -23,11 +25,17 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      name: ${{ steps.version.outputs.name }}
+      file: ${{ steps.apk.outputs.file }}
     steps:
       - name: Check out (with the vibemelo submodule)
         uses: actions/checkout@v7
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Version from tag
         id: version
@@ -35,14 +43,20 @@ jobs:
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
             name="${GITHUB_REF_NAME#v}"
-            if [[ ! "$name" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-              echo "::error::Release tags must look like v1.2.3 (got $GITHUB_REF_NAME)"; exit 1
+            # No leading zeros: a number is never read as octal, and its digit count is its size.
+            if [[ ! "$name" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "::error::Release tags must look like v1.2.3, without leading zeros (got $GITHUB_REF_NAME)"; exit 1
             fi
             major=${BASH_REMATCH[1]}; minor=${BASH_REMATCH[2]}; patch=${BASH_REMATCH[3]}
-            if (( minor > 99 || patch > 99 )); then
+            # Compare digit counts before any arithmetic, so a huge number can't overflow bash's integers.
+            if (( ${#minor} > 2 || ${#patch} > 2 )); then
               echo "::error::minor and patch must be below 100 so versionCode keeps increasing"; exit 1
             fi
-            code=$(( 10#$major * 10000 + 10#$minor * 100 + 10#$patch ))
+            # versionCode = major*10000 + minor*100 + patch must stay at or below 2,100,000,000 (Android's limit).
+            if (( ${#major} > 6 )) || (( major * 10000 + minor * 100 + patch > 2100000000 )); then
+              echo "::error::major version $major is too large: versionCode would pass 2100000000"; exit 1
+            fi
+            code=$(( major * 10000 + minor * 100 + patch ))
             if (( code < 1 )); then echo "::error::v0.0.0 can't be released"; exit 1; fi
           else
             # Test builds: a dev version that never blocks installing a real release over it.
@@ -53,17 +67,19 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "Building versionName=$name versionCode=$code"
 
-      - name: Check signing secrets
+      - name: Check signing configuration
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          # The alias isn't secret; a secret would mask the word everywhere in these public logs.
+          ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
         run: |
           missing=0
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD; do
             if [[ -z "${!name}" ]]; then echo "::error::Repository secret $name is not set"; missing=1; fi
           done
+          if [[ -z "$ANDROID_KEY_ALIAS" ]]; then echo "::error::Repository variable ANDROID_KEY_ALIAS is not set"; missing=1; fi
           exit $missing
 
       - uses: actions/setup-java@v6
@@ -74,7 +90,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.5.0' # the version that wrote bun.lock
 
       - name: Android SDK 36, NDK, CMake
         run: |
@@ -102,27 +118,30 @@ jobs:
         env:
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.p12
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
           ./gradlew :app:assembleRelease --no-daemon --console=plain \
             -PnitroUIAbis=arm64-v8a \
             -PrequireReleaseSigning=true \
-            -PversionName='${{ steps.version.outputs.name }}' \
-            -PversionCode='${{ steps.version.outputs.code }}'
+            -PversionName="$VERSION_NAME" \
+            -PversionCode="$VERSION_CODE"
 
       - name: Remove the keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.p12"
 
-      - name: Verify APK (ABIs, version, signing certificate)
+      - name: Verify APK (ABIs, version, permissions, signing certificate)
         id: apk
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
           set -euo pipefail
           src=android/app/build/outputs/apk/release/app-release.apk
           test -f "$src"
-          name='${{ steps.version.outputs.name }}'
-          out="vibemelo-${name}-arm64-v8a.apk"
+          out="vibemelo-${VERSION_NAME}-arm64-v8a.apk"
           cp "$src" "$out"
 
           libs=$(unzip -Z1 "$out" | grep '^lib/' || true)
@@ -132,6 +151,11 @@ jobs:
           echo "Native libraries:"; echo "$libs"
 
           aapt2 dump badging "$out" | head -n 1
+          permissions=$(aapt2 dump permissions "$out")
+          echo "$permissions"
+          if grep -Eq "android.permission.(INTERNET|ACCESS_NETWORK_STATE)" <<< "$permissions"; then
+            echo "::error::The release APK must not ask for network access"; exit 1
+          fi
 
           apksigner verify --verbose --print-certs "$out" | tee apksigner.txt
           actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' apksigner.txt | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
@@ -142,21 +166,43 @@ jobs:
           echo "Certificate fingerprint OK"
           echo "file=$out" >> "$GITHUB_OUTPUT"
 
-      - name: Upload APK artifact (manual runs)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.apk.outputs.file }}
           path: ${{ steps.apk.outputs.file }}
           if-no-files-found: error
 
-      - name: Publish GitHub Release (tags)
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+  publish:
+    needs: apk
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the APK
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.apk.outputs.file }}
+
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          FILE: ${{ needs.apk.outputs.file }}
+          VERSION_NAME: ${{ needs.apk.outputs.name }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "${{ steps.apk.outputs.file }}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
-            --title "VibeMelo ${{ steps.version.outputs.name }}" \
-            --notes "Android build of VibeMelo ${{ steps.version.outputs.name }} (arm64-v8a). Install or update with Obtainium from https://github.com/${GITHUB_REPOSITORY}."
+          set -euo pipefail
+          test -f "$FILE"
+          title="VibeMelo $VERSION_NAME"
+          notes="Android build of VibeMelo $VERSION_NAME (arm64-v8a). Install or update with Obtainium from https://github.com/$GH_REPO."
+          # A re-run finds the release (or the draft a failed upload left behind): replace the APK and publish it.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG exists; replacing its APK"
+            gh release upload "$TAG" "$FILE" --clobber
+            gh release edit "$TAG" --draft=false --title "$title"
+          else
+            gh release create "$TAG" "$FILE" --verify-tag --title "$title" --notes "$notes"
+          fi

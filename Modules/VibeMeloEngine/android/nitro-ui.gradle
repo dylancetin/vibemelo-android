@@ -1,0 +1,10 @@
+// Applied to the NitroUI runtime library project (it builds every module's native code).
+// -PnativeJobs=N caps parallel C++ compiles, for machines with little RAM. Unset: Ninja's default.
+def nativeJobs = project.findProperty("nativeJobs")
+if (nativeJobs != null) {
+  android.defaultConfig.externalNativeBuild.cmake.arguments.addAll([
+    "-DCMAKE_JOB_POOLS=compile=${nativeJobs};link=1".toString(),
+    "-DCMAKE_JOB_POOL_COMPILE=compile",
+    "-DCMAKE_JOB_POOL_LINK=link",
+  ])
+}

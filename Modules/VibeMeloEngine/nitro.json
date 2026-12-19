@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "vibemeloengine"
+  ],
+  "apple": {
+    "moduleName": "VibeMeloEngine"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "vibemeloengine"
+    ],
+    "cxxLibName": "VibeMeloEngine"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

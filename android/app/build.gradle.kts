@@ -48,6 +48,8 @@ android {
   }
   buildTypes {
     getByName("debug") {
+      // Installs next to the release app (own id and label), so a debug build never blocks Obtainium's updates.
+      applicationIdSuffix = ".debug"
       signingConfig = signingConfigs.getByName("debug")
     }
     getByName("release") {

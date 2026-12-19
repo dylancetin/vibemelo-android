@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <!-- The NitroUI runtime and its Cronet HTTP stack ask for network access. The release app bundles its JavaScript
+       and never goes online, so it ships without it. Debug builds keep it: they load the JavaScript from the dev server. -->
+  <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+</manifest>

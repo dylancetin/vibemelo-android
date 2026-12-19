@@ -1,34 +1,59 @@
 import { useEffect, useRef, useState } from 'react'
 import { Text, View, useSafeAreaInsets } from 'nitro-ui-renderer'
 import { Button, useTap } from './Button'
-import { device, engine, errorMessage, formatClock } from './engine'
+import { device, engine, errorMessage, formatClock, onActivityStop } from './engine'
 import { colors } from './theme'
 
 type Permission = 'unknown' | 'granted' | 'denied' | 'blocked'
 
 const METER_FLOOR_DB = -60
+/** Taps closer together than this count as one (a double tap must not ask for the permission twice). */
+const DEBOUNCE_MS = 1000
+export const BACKGROUND_NOTICE = 'Recording stopped because VibeMelo went to the background.'
 
-/** Record screen: one big record/stop button, the elapsed time and a live input meter. Calls `onRecorded` after stop. */
-export function RecordScreen({ onRecorded, notice }: { onRecorded: () => void; notice?: string }) {
+/**
+ * Record screen: one big record/stop button, the elapsed time and a live input meter. Calls `onRecorded` after stop,
+ * with a notice when the take ended for a reason other than the stop button.
+ */
+export function RecordScreen({ onRecorded, notice }: { onRecorded: (notice?: string) => void; notice?: string }) {
   const insets = useSafeAreaInsets()
   const [recording, setRecording] = useState(false)
   const [seconds, setSeconds] = useState(0)
   const [level, setLevel] = useState(0) // 0..1 on the meter's dB scale
   const [permission, setPermission] = useState<Permission>(() => (device.hasRecordPermission() ? 'granted' : 'unknown'))
   const [message, setMessage] = useState<string | undefined>(notice)
-  const busy = useRef(false)
+  // The start (permission request) in flight, if any.
+  const starting = useRef<{ id: number; since: number } | undefined>(undefined)
   useEffect(() => setMessage(notice), [notice])
 
-  const stop = () => {
+  const stop = (reason?: string) => {
     engine.stopRecording()
     setRecording(false)
     setLevel(0)
     if (engine.recordedSeconds < 0.5) {
-      setMessage('That take was too short. Hold a note for at least a second.')
+      setMessage(`${reason !== undefined ? `${reason} ` : ''}That take was too short. Hold a note for at least a second.`)
       return
     }
-    onRecorded()
+    onRecorded(reason)
   }
+  const stopRef = useRef(stop)
+  stopRef.current = stop
+
+  // Leaving the app ends the take (the input would only record silence in the background) and analyses it.
+  useEffect(
+    () =>
+      onActivityStop(() => {
+        if (engine.isRecording) stopRef.current(BACKGROUND_NOTICE)
+      }),
+    [],
+  )
+
+  // Keep the screen on for the length of the take.
+  useEffect(() => {
+    if (!recording) return
+    device.setKeepScreenOn(true)
+    return () => device.setKeepScreenOn(false)
+  }, [recording])
 
   // Poll the engine while recording: time, meter, and a stop forced by a full buffer or a lost device.
   useEffect(() => {
@@ -50,11 +75,16 @@ export function RecordScreen({ onRecorded, notice }: { onRecorded: () => void; n
   }, [recording])
 
   const start = async () => {
-    if (busy.current) return
-    busy.current = true
+    const pending = starting.current
+    if (pending !== undefined && Date.now() - pending.since < DEBOUNCE_MS) return
+    // A tap that reaches this screen means no permission dialog covers it, so an older request that is still pending
+    // will never be answered (its result was lost): forget it rather than leave the button dead.
+    const id = (pending?.id ?? 0) + 1
+    starting.current = { id, since: Date.now() }
     try {
       if (!device.hasRecordPermission()) {
         const granted = await device.requestRecordPermission()
+        if (starting.current?.id !== id) return
         if (!granted) {
           setPermission(device.isRecordPermissionBlocked() ? 'blocked' : 'denied')
           return
@@ -68,7 +98,7 @@ export function RecordScreen({ onRecorded, notice }: { onRecorded: () => void; n
     } catch (error) {
       setMessage(errorMessage(error))
     } finally {
-      busy.current = false
+      if (starting.current?.id === id) starting.current = undefined
     }
   }
 

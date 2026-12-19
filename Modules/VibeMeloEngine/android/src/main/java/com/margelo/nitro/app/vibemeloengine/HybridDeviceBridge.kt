@@ -22,6 +22,16 @@ class HybridDeviceBridge : HybridDeviceBridgeSpec() {
       ActivityHooks.pinchListener = if (value == null) null else { event -> value.callAndForget(event) }
     }
 
+  override var onActivityStop: Callback<() -> Unit>? = null
+    set(value) {
+      field = value
+      ActivityHooks.stopListener = if (value == null) null else { -> value.callAndForget() }
+    }
+
+  override fun setKeepScreenOn(on: Boolean) {
+    main.post { ActivityHooks.setKeepScreenOn(on) }
+  }
+
   override fun hasRecordPermission(): Boolean {
     val activity = ActivityHooks.activity ?: return false
     return ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -65,7 +75,10 @@ class HybridDeviceBridge : HybridDeviceBridgeSpec() {
 
   override fun dispose() {
     ActivityHooks.pinchListener = null
+    ActivityHooks.stopListener = null
     onPinch = null
+    onActivityStop = null
+    main.post { ActivityHooks.setKeepScreenOn(false) }
     super.dispose()
   }
 

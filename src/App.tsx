@@ -6,18 +6,18 @@ import { ResultScreen } from './ResultScreen'
 
 type Screen =
   | { name: 'record'; notice?: string }
-  | { name: 'analysing'; source: string }
-  | { name: 'result'; analysis: TakeAnalysis }
+  | { name: 'analysing'; source: string; notice?: string }
+  | { name: 'result'; analysis: TakeAnalysis; notice?: string }
 
 /** One flow: record a take, analyse it, look at its notes, record again. Nothing persists. */
 export function App() {
   const [screen, setScreen] = useState<Screen>({ name: 'record' })
 
-  const analyse = (source: string) => {
-    setScreen({ name: 'analysing', source })
+  const analyse = (source: string, notice?: string) => {
+    setScreen({ name: 'analysing', source, notice })
     engine
       .analyze()
-      .then(analysis => setScreen({ name: 'result', analysis }))
+      .then(analysis => setScreen({ name: 'result', analysis, notice }))
       .catch(error => setScreen({ name: 'record', notice: `Analysis failed: ${errorMessage(error)}` }))
   }
 
@@ -35,10 +35,10 @@ export function App() {
 
   switch (screen.name) {
     case 'record':
-      return <RecordScreen key="record" notice={screen.notice} onRecorded={() => analyse('your take')} />
+      return <RecordScreen key="record" notice={screen.notice} onRecorded={notice => analyse('your take', notice)} />
     case 'analysing':
-      return <AnalysingScreen source={screen.source} />
+      return <AnalysingScreen source={screen.source} notice={screen.notice} />
     case 'result':
-      return <ResultScreen analysis={screen.analysis} onRecordAgain={() => setScreen({ name: 'record' })} />
+      return <ResultScreen analysis={screen.analysis} notice={screen.notice} onRecordAgain={() => setScreen({ name: 'record' })} />
   }
 }

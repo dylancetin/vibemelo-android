@@ -6,6 +6,22 @@ export type { TakeAnalysis, TakeNote, PinchEvent } from 'app-vibemeloengine'
 export const engine = new VoiceEngine()
 export const device = new DeviceBridge()
 
+// The Activity stopped because the user left the app (not a rotation). Playback always stops; screens add their own
+// handling (the record screen ends the take) with `onActivityStop`.
+const stopListeners = new Set<() => void>()
+device.onActivityStop = () => {
+  engine.stopPlayback()
+  for (const listener of [...stopListeners]) listener()
+}
+
+/** Calls `listener` whenever the app goes to the background. Returns the unsubscribe function. */
+export function onActivityStop(listener: () => void): () => void {
+  stopListeners.add(listener)
+  return () => {
+    stopListeners.delete(listener)
+  }
+}
+
 export function formatClock(seconds: number, tenths = true): string {
   const s = Math.max(0, seconds)
   const minutes = Math.floor(s / 60)

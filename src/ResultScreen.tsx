@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Text, View, useSafeAreaInsets } from 'nitro-ui-renderer'
 import { Button } from './Button'
-import { engine, errorMessage, formatClock, type TakeAnalysis } from './engine'
+import { device, engine, errorMessage, formatClock, type TakeAnalysis } from './engine'
 import { PianoRoll } from './PianoRoll'
 import { colors } from './theme'
 
@@ -19,12 +19,21 @@ function Chip({ label, value }: { label: string; value: string }) {
 }
 
 /** The analysed take: key and tempo, the piano roll, playback and "Record again". */
-export function ResultScreen({ analysis, onRecordAgain }: { analysis: TakeAnalysis; onRecordAgain: () => void }) {
+export function ResultScreen({
+  analysis,
+  notice,
+  onRecordAgain,
+}: {
+  analysis: TakeAnalysis
+  /** Shown under the controls until Play, e.g. why the recording stopped. */
+  notice?: string
+  onRecordAgain: () => void
+}) {
   const insets = useSafeAreaInsets()
   const [playing, setPlaying] = useState(false)
   const [position, setPosition] = useState(0)
   const [fitSignal, setFitSignal] = useState(0)
-  const [message, setMessage] = useState<string | undefined>(undefined)
+  const [message, setMessage] = useState<string | undefined>(notice)
   const pitched = analysis.notes.filter(n => n.pitch > 0).length
 
   // Time readout while playing (the playhead itself is driven inside the piano roll).
@@ -42,6 +51,13 @@ export function ResultScreen({ analysis, onRecordAgain }: { analysis: TakeAnalys
   }, [playing])
 
   useEffect(() => () => engine.stopPlayback(), [])
+
+  // Keep the screen on while playing. Leaving the app stops playback (engine.ts); the poll above notices.
+  useEffect(() => {
+    if (!playing) return
+    device.setKeepScreenOn(true)
+    return () => device.setKeepScreenOn(false)
+  }, [playing])
 
   const togglePlay = () => {
     try {

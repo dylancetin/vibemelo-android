@@ -4,7 +4,7 @@ import { engine, formatClock } from './engine'
 import { colors } from './theme'
 
 /** Shown while the take is analysed on a native thread. */
-export function AnalysingScreen({ source }: { source: string }) {
+export function AnalysingScreen({ source, notice }: { source: string; notice?: string }) {
   const [progress, setProgress] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => setProgress(engine.analysisProgress), 50)
@@ -24,6 +24,11 @@ export function AnalysingScreen({ source }: { source: string }) {
       <Text fontSize={13} color={colors.textFaint} layout={{ marginTop: 8 }} numberOfLines={1}>
         {`${Math.round(progress * 100)}%`}
       </Text>
+      {notice !== undefined && (
+        <Text fontSize={14} color={colors.warn} layout={{ marginTop: 24 }} textAlign="center">
+          {notice}
+        </Text>
+      )}
     </View>
   )
 }

@@ -13,7 +13,10 @@ export interface PinchEvent {
   focusY: number
 }
 
-/** The few things that need the Android Activity: the microphone permission, pinch events and the debug WAV input. */
+/**
+ * The few things that need the Android Activity: the microphone permission, pinch events, the Activity stopping,
+ * keeping the screen on and the debug WAV input.
+ */
 @Android({ language: 'kotlin', implementation: { className: 'HybridDeviceBridge' } })
 export declare class DeviceBridge extends HybridObject {
   public constructor()
@@ -28,6 +31,15 @@ export declare class DeviceBridge extends HybridObject {
 
   /** Two-finger pinch anywhere in the window. Set to undefined to stop listening. */
   onPinch?: (event: PinchEvent) => void
+
+  /**
+   * Called when the Activity stops because the user left it (Home, Back, another app or the lock screen on top).
+   * Not called for a rotation or other configuration change.
+   */
+  onActivityStop?: () => void
+
+  /** Keeps the screen on while true (sets FLAG_KEEP_SCREEN_ON on the Activity window, also after a rotation). */
+  setKeepScreenOn(on: boolean): void
 
   /** Debug builds only: a WAV path passed with `--es wav <path>` when launching the app. Undefined otherwise. */
   debugInputWav(): string | undefined

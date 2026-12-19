@@ -153,8 +153,8 @@ jobs:
           aapt2 dump badging "$out" | head -n 1
           permissions=$(aapt2 dump permissions "$out")
           echo "$permissions"
-          if grep -Eq "android.permission.(INTERNET|ACCESS_NETWORK_STATE)" <<< "$permissions"; then
-            echo "::error::The release APK must not ask for network access"; exit 1
+          if grep -q "android.permission.INTERNET" <<< "$permissions"; then
+            echo "::error::The release APK must not ask for network access (INTERNET)"; exit 1
           fi
 
           apksigner verify --verbose --print-certs "$out" | tee apksigner.txt

@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
-  <!-- The NitroUI runtime and its Cronet HTTP stack ask for network access. The release app bundles its JavaScript
-       and never goes online, so it ships without it. Debug builds keep it: they load the JavaScript from the dev server. -->
+  <!-- The release app bundles its JavaScript and never goes online, so it ships without INTERNET (asked for by the
+       NitroUI runtime and Cronet). Debug builds keep it: they load the JavaScript from the dev server.
+       ACCESS_NETWORK_STATE stays: the runtime starts Cronet at launch, and Cronet's network-change notifier calls
+       ConnectivityManager.getActiveNetwork(), which throws (and crashes the app) without it. It only reads the
+       connectivity state; it gives no network access. -->
   <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 </manifest>

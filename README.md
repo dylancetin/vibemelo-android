@@ -10,7 +10,7 @@ A small Android app that records a vocal take and shows its notes. It runs the a
    pinch to zoom in time, **Play** to hear the take with a moving playhead, **Record again** to replace it.
 
 One take at a time; nothing is saved between launches. Leaving the app while recording ends the take and analyses
-what was recorded. The screen stays on while recording and playing. The release app has no network access.
+what was recorded. The screen stays on while recording and playing. The release app has no network access (no INTERNET permission).
 Android 8.0 (API 26) or newer, 64-bit ARM.
 
 ## Install with Obtainium

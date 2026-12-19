@@ -1,0 +1,26 @@
+{
+  "name": "vibemelo-android",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "Modules/*"
+  ],
+  "scripts": {
+    "postinstall": "nitro-ui prepare",
+    "start": "nitro-ui start",
+    "android": "nitro-ui android",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "app-vibemeloengine": "workspace:*",
+    "nitro-ui-core": "0.6.1",
+    "nitro-ui-renderer": "0.6.1",
+    "nitro-ui-cli": "0.6.1",
+    "nitro-ui-tgfx": "0.5.0",
+    "react": "19.3.0"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}

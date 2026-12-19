@@ -1,0 +1,3 @@
+[submodule "vibemelo"]
+	path = vibemelo
+	url = https://github.com/dylancetin/vibemelo

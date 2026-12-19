@@ -1,0 +1,8 @@
+<resources>
+  <!-- VibeMelo has one dark look (colours from the plugin's Source/UI/Theme.h). -->
+  <style name="NitroUITheme" parent="Theme.Material3.Dark.NoActionBar">
+    <item name="android:windowBackground">@color/vm_window</item>
+    <item name="android:windowLightStatusBar">false</item>
+    <item name="android:windowLightNavigationBar">false</item>
+  </style>
+</resources>

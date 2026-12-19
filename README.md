@@ -34,7 +34,9 @@ cd android
 ```
 
 Debug builds load the JavaScript from the dev server: run `bun run start` in the repo root and
-`adb reverse tcp:8081 tcp:8081` (or use `bun run android --device <adb-serial>`, which does all of it).
+`adb reverse tcp:8081 tcp:8081` (or use `bun run android --device <adb-serial>`, which does all of it). If port 8081
+is taken, set `NITRO_DEV_SERVER_URL=http://localhost:<port>` for `bun run start` and launch the app with
+`adb shell am start -n io.github.dylancetin.vibemelo/.MainActivity --es NitroUIDevServerURL http://localhost:<port>`.
 
 A release build ships arm64-v8a only (`nitroUIAbis` in `android/gradle.properties`) and bundles the JavaScript:
 

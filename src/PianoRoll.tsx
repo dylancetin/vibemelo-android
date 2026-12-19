@@ -12,6 +12,8 @@ const MAX_PPS = 1600
 const MIN_ROW = 9
 const MAX_ROW = 26
 const PITCH_MARGIN = 5 // semitones scrollable above/below the sung range
+const CURVE_MAX_GAP = 0.03 // seconds of unpitched curve the drawn pitch curve bridges inside a note
+const CURVE_MAX_DEVIATION = 1.5 // semitones from its note's pitch beyond which a curve point is left out (glides, octave slips)
 
 interface Viewport {
   pps: number // horizontal zoom, points per second
@@ -27,11 +29,11 @@ interface Size {
   height: number
 }
 
-/** Pitch range of the take (rounded semitones) with a margin, widened to at least enough rows to fill `size` at the
-    largest row height. */
-function pitchRange(analysis: TakeAnalysis, size?: Size): { lo: number; hi: number } {
+/** Pitch range of the take (rounded semitones) with a margin, widened to at least enough rows of height `rowH` to
+    fill `size`. */
+function pitchRange(analysis: TakeAnalysis, size: Size | undefined, rowH: number): { lo: number; hi: number } {
   const { lo, hi } = sungRange(analysis)
-  const minRows = size ? Math.ceil((size.height - RULER) / MAX_ROW) + 1 : 0
+  const minRows = size ? Math.ceil(Math.max(0, size.height - RULER) / rowH) + 1 : 0
   const missing = Math.max(0, minRows - (hi - lo + 1))
   let a = lo - Math.floor(missing / 2)
   let b = hi + Math.ceil(missing / 2)
@@ -55,15 +57,18 @@ function sungRange(analysis: TakeAnalysis): { lo: number; hi: number } {
 function fitViewport(analysis: TakeAnalysis, size: Size): Viewport {
   const areaW = Math.max(1, size.width - AXIS)
   const areaH = Math.max(1, size.height - RULER)
-  const notes = analysis.notes
+  // Fit the sung notes: unpitched ones (room noise before the first note, breaths) don't widen the view. A take with
+  // no pitched note falls back to all of them.
+  const pitched = analysis.notes.filter(n => n.pitch > 0)
+  const notes = pitched.length > 0 ? pitched : analysis.notes
   const start = notes.length > 0 ? Math.max(0, notes[0]!.start - 0.25) : 0
   const end = notes.length > 0 ? Math.min(analysis.duration, notes[notes.length - 1]!.end + 0.25) : analysis.duration
   const pps = clamp(areaW / Math.max(0.5, end - start), MIN_PPS, MAX_PPS)
   const sungLo = sungRange(analysis)
-  const { lo, hi } = pitchRange(analysis, size)
   // Fit the sung range plus a little, not the whole scrollable margin.
   const sung = Math.max(6, sungLo.hi - sungLo.lo - 2 * PITCH_MARGIN + 4)
   const rowH = clamp(areaH / sung, MIN_ROW, MAX_ROW)
+  const { lo, hi } = pitchRange(analysis, size, rowH)
   const total = (hi - lo + 1) * rowH
   // Centre the sung range.
   const centre = (hi + 0.5 - (sungLo.lo + sungLo.hi) / 2) * rowH
@@ -78,7 +83,7 @@ function clamp(v: number, lo: number, hi: number) {
 function clampViewport(v: Viewport, analysis: TakeAnalysis, size: Size): Viewport {
   const areaW = Math.max(1, size.width - AXIS)
   const areaH = Math.max(1, size.height - RULER)
-  const { lo, hi } = pitchRange(analysis, size)
+  const { lo, hi } = pitchRange(analysis, size, v.rowH)
   const total = (hi - lo + 1) * v.rowH
   const pps = clamp(v.pps, MIN_PPS, MAX_PPS)
   const visibleSeconds = areaW / pps
@@ -124,12 +129,16 @@ export const PianoRoll = memo(function PianoRoll({
   const container = useRef<ViewRef>(null)
   const touched = useRef(false)
   const [size, setSize] = useState<Size | undefined>(undefined)
-  const [view, setView] = useState<Viewport | undefined>(undefined)
+  const [view, setViewState] = useState<Viewport | undefined>(undefined)
+  // The latest viewport, ahead of rendering: gesture events arrive faster than renders and each builds on the last.
   const viewRef = useRef<Viewport | undefined>(undefined)
-  viewRef.current = view
+  const setView = (next: Viewport) => {
+    viewRef.current = next
+    setViewState(next)
+  }
   const sizeRef = useRef<Size | undefined>(undefined)
-  sizeRef.current = size
-  const { lo, hi } = useMemo(() => pitchRange(analysis, size), [analysis, size])
+  const rowH = view?.rowH ?? MAX_ROW
+  const { lo, hi } = useMemo(() => pitchRange(analysis, size, rowH), [analysis, size, rowH])
   const key = useMemo(() => parseKey(analysis.key), [analysis.key])
 
   // The canvas size comes from layout; read it once laid out and whenever it changes (rotation).
@@ -140,9 +149,17 @@ export const PianoRoll = memo(function PianoRoll({
       const prev = sizeRef.current
       if (prev && prev.width === frame.width && prev.height === frame.height && prev.x === frame.x && prev.y === frame.y) return
       const next = { x: frame.x, y: frame.y, width: frame.width, height: frame.height }
+      sizeRef.current = next
       setSize(next)
       // Until the user has scrolled or zoomed, every new size (first layouts, rotation) fits the notes again.
-      setView(v => (v === undefined || !touched.current ? fitViewport(analysis, next) : clampViewport(v, analysis, next)))
+      const v = viewRef.current
+      if (v === undefined || !touched.current || prev === undefined) {
+        setView(fitViewport(analysis, next))
+      } else {
+        // More rows may be added above the old top: keep the same pitch at the top edge.
+        const shift = (pitchRange(analysis, next, v.rowH).hi - pitchRange(analysis, prev, v.rowH).hi) * v.rowH
+        setView(clampViewport({ ...v, y0: v.y0 + shift }, analysis, next))
+      }
     }
     read()
     const timer = setInterval(read, 250)
@@ -152,7 +169,7 @@ export const PianoRoll = memo(function PianoRoll({
   useEffect(() => {
     if (fitSignal > 0 && sizeRef.current) {
       touched.current = false
-      setView(fitViewport(analysis, sizeRef.current))
+      setViewRef.current(fitViewport(analysis, sizeRef.current))
     }
   }, [fitSignal])
 
@@ -161,11 +178,21 @@ export const PianoRoll = memo(function PianoRoll({
     if (!s) return
     setView(clampViewport(next, analysis, s))
   }
+  const setViewRef = useRef(setView)
+  setViewRef.current = setView
+
+  // Auto-follow of the playhead. A scroll or zoom during playback pauses it until Play is pressed again or the
+  // playhead is back inside the view.
+  const follow = useRef(true)
+  const userMoved = () => {
+    touched.current = true
+    follow.current = false
+  }
   const updateRef = useRef(update)
   updateRef.current = update
 
   // ---- gestures ----
-  const gesture = useRef({ pinching: false, rebase: true, offX: 0, offY: 0, base: undefined as Viewport | undefined })
+  const gesture = useRef({ pinching: false, panning: false, rebase: true, offX: 0, offY: 0, base: undefined as Viewport | undefined })
 
   const pan = useMemo(() => {
     const recognizer = new PanGestureRecognizer()
@@ -173,10 +200,12 @@ export const PianoRoll = memo(function PianoRoll({
     recognizer.onPan = (r, target) => {
       const g = gesture.current
       const state = r.state
-      if (state === GestureRecognizerState.Ended || state === GestureRecognizerState.Cancelled) {
+      if (state === GestureRecognizerState.Ended || state === GestureRecognizerState.Cancelled || state === GestureRecognizerState.Failed) {
         g.rebase = true
+        g.panning = false
         return
       }
+      g.panning = true
       const t = r.translation(target)
       const current = viewRef.current
       if (!current) return
@@ -189,12 +218,14 @@ export const PianoRoll = memo(function PianoRoll({
         return
       }
       const base = g.base ?? current
-      touched.current = true
+      userMovedRef.current()
       updateRef.current({ ...base, t0: base.t0 - (t.x - g.offX) / base.pps, y0: base.y0 - (t.y - g.offY) })
     }
     return recognizer
   }, [])
   useEffect(() => () => pan.dispose(), [pan])
+  const userMovedRef = useRef(userMoved)
+  userMovedRef.current = userMoved
 
   useEffect(() => {
     device.onPinch = (event: PinchEvent) => {
@@ -214,7 +245,7 @@ export const PianoRoll = memo(function PianoRoll({
         return
       }
       if (!g.pinching) return
-      touched.current = true
+      userMovedRef.current()
       const anchorX = Math.max(0, event.focusX - s.x - AXIS)
       const anchorT = current.t0 + anchorX / current.pps
       const pps = clamp(current.pps * event.scaleX, MIN_PPS, MAX_PPS)
@@ -231,11 +262,17 @@ export const PianoRoll = memo(function PianoRoll({
   const height = size?.height ?? 0
   const lastPosition = useRef(0)
   const playheadProps = (position: number, v: Viewport) => {
-    const x = AXIS + (position - v.t0) * v.pps
-    return { x1: x, x2: x, visible: x >= AXIS && (playing || position > 0) }
+    // Hidden (moved outside the clip) when stopped at the start; a `visible` prop doesn't reliably reach the node.
+    const shown = playing || position > 0
+    const x = shown ? AXIS + (position - v.t0) * v.pps : -10
+    return { x1: x, x2: x }
   }
   const getPositionRef = useRef(getPosition)
   getPositionRef.current = getPosition
+  // Pressing Play turns auto-follow back on.
+  useEffect(() => {
+    if (playing) follow.current = true
+  }, [playing])
   useEffect(() => {
     if (!view) return
     const tick = () => {
@@ -245,7 +282,11 @@ export const PianoRoll = memo(function PianoRoll({
       const position = getPositionRef.current()
       lastPosition.current = position
       const visible = (s.width - AXIS) / v.pps
-      if (playing && (position > v.t0 + visible * 0.95 || position < v.t0 - 0.05)) {
+      const g = gesture.current
+      const inView = position >= v.t0 - 0.05 && position <= v.t0 + visible * 0.95
+      if (!follow.current && inView && !g.panning && !g.pinching) follow.current = true
+      if (playing && follow.current && !inView) {
+        // Page so the playhead sits near the left edge; at the start of the take that is time 0, never earlier.
         updateRef.current({ ...v, t0: Math.max(0, position - visible * 0.1) })
         return
       }
@@ -268,7 +309,7 @@ export const PianoRoll = memo(function PianoRoll({
         <Canvas layout={{ flex: 1 }} style={{ background: colors.canvas }}>
           {scene}
           <Group clip={{ x: AXIS, y: 0, width: size.width - AXIS, height }}>
-            <Line ref={playhead} {...playheadProps(lastPosition.current, view)} y1={0} y2={height} color={colors.playhead} strokeWidth={2} />
+            <Line ref={playhead} {...playheadProps(playing ? lastPosition.current : getPosition(), view)} y1={0} y2={height} color={colors.playhead} strokeWidth={2} />
           </Group>
         </Canvas>
       )}
@@ -365,41 +406,52 @@ function drawScene(
     blobs.push(<RoundedRect key={`o${i}`} x={x} y={y} width={w} height={h} r={r} style="stroke" strokeWidth={1} color={colors.noteOutline} />)
   })
 
-  // pitch curve over the notes, broken where the voice is unpitched. Zoomed out, one point per 2 points of width
-  // (the median of the samples there) keeps the path small and readable.
+  // Pitch curve over the notes: one piece per pitched note, so it never joins separate notes across a gap or a leap,
+  // also broken inside a note where the voice is unpitched, or far from the note's pitch, for more than
+  // CURVE_MAX_GAP. The curve stays over its blob. Zoomed out, one point per
+  // 2 points of width (the median of the samples there, at their mean time) keeps the path small and readable.
   let d = ''
-  let pen = false
   const hop = analysis.curveHop
-  const iStart = Math.max(0, Math.floor(v.t0 / hop) - 1)
-  const iEnd = Math.min(analysis.curve.length - 1, Math.ceil(t1 / hop) + 1)
+  const curve = analysis.curve
   const bucketSeconds = Math.max(hop, 2 / v.pps)
-  let bucket = -1
-  let values: number[] = []
-  let gaps = 0
-  const flush = () => {
-    if (bucket < 0) return
-    if (values.length === 0 || gaps > values.length) {
-      pen = false
-    } else {
-      values.sort((p, q) => p - q)
-      const m = values[values.length >> 1]!
-      d += `${pen ? 'L' : 'M'}${xOf((bucket + 0.5) * bucketSeconds).toFixed(1)} ${yOf(m).toFixed(1)}`
-      pen = true
+  for (const n of analysis.notes) {
+    if (n.pitch <= 0 || n.end < v.t0 || n.start > t1 || hop <= 0) continue
+    const iFirst = Math.max(0, Math.ceil(Math.max(n.start, v.t0 - bucketSeconds) / hop))
+    const iLast = Math.min(curve.length - 1, Math.floor(Math.min(n.end, t1 + bucketSeconds) / hop))
+    let pen = false
+    let bucket = -1
+    let values: number[] = []
+    let timeSum = 0
+    let lastPitched = -Infinity
+    const flush = () => {
+      if (values.length > 0) {
+        values.sort((p, q) => p - q)
+        const m = values[values.length >> 1]!
+        d += `${pen ? 'L' : 'M'}${xOf(timeSum / values.length).toFixed(1)} ${yOf(m).toFixed(1)}`
+        pen = true
+      }
+      values = []
+      timeSum = 0
     }
-    values = []
-    gaps = 0
-  }
-  for (let i = iStart; i <= iEnd; i++) {
-    const b = Math.floor((i * hop) / bucketSeconds)
-    if (b !== bucket) {
-      flush()
-      bucket = b
+    for (let i = iFirst; i <= iLast; i++) {
+      const m = curve[i]!
+      if (m <= 0 || Math.abs(m - n.pitch) > CURVE_MAX_DEVIATION) continue
+      const t = i * hop
+      const b = Math.floor(t / bucketSeconds)
+      if (t - lastPitched > CURVE_MAX_GAP + hop * 0.5) {
+        flush()
+        pen = false
+        bucket = b
+      } else if (b !== bucket) {
+        flush()
+        bucket = b
+      }
+      values.push(m)
+      timeSum += t
+      lastPitched = t
     }
-    const m = analysis.curve[i]!
-    if (m > 0) values.push(m)
-    else gaps++
+    flush()
   }
-  flush()
   const curveWidth = v.pps < 40 ? 1.2 : 1.8
 
   return (

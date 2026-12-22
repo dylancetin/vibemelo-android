@@ -1,98 +1,84 @@
-# VibeMelo for Android
+<p align="center">
+  <img src="docs/icon.png" alt="" width="96">
+</p>
 
-A small Android app that records a vocal take and shows its notes. It runs the analysis core of
-[VibeMelo](https://github.com/dylancetin/vibemelo), a note-based pitch editor, on the phone:
+<h1 align="center">VibeMelo for Android</h1>
 
-1. **Record** – tap the big button and sing; tap again to stop. A live meter shows the input level.
-2. **Analyse** – the take is split into notes, and its key and tempo are estimated (VibeMelo's C++ core, off the UI thread).
-3. **Look** – a piano roll shows each note as a blob on a pitch/time grid with the sung pitch curve drawn over it,
-   note names on the left, a time ruler on top, and the detected key and tempo in the header. Drag to scroll,
-   pinch to zoom in time, **Play** to hear the take with a moving playhead, **Record again** to replace it.
+<p align="center">Sing a melody, then see its notes.</p>
 
-One take at a time; nothing is saved between launches. Leaving the app while recording ends the take and analyses
-what was recorded. The screen stays on while recording and playing. The release app has no network access (no INTERNET permission).
-Android 8.0 (API 26) or newer, 64-bit ARM.
+<p align="center">
+  <a href="https://github.com/dylancetin/vibemelo-android/releases/latest"><img src="https://img.shields.io/github/v/release/dylancetin/vibemelo-android?label=download&color=36d1bc" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B%20%C2%B7%20arm64-1e222b" alt="Android 8.0 or newer, arm64">
+</p>
 
-## Install with Obtainium
+<p align="center">
+  <img src="docs/screenshots/record.png" alt="Record screen: a large red record button under a 0:00.0 timer, with an input level meter below" width="30%">
+  &nbsp;
+  <img src="docs/screenshots/result.png" alt="Piano roll of a 21-second take, detected as D major at 96 BPM with 30 notes" width="30%">
+  &nbsp;
+  <img src="docs/screenshots/playing.png" alt="Playback of a 9-second take in G major at 90 BPM: the playhead crosses note blobs with the pitch curve and its vibrato drawn over them" width="30%">
+</p>
 
-1. Install [Obtainium](https://github.com/ImranR98/Obtainium).
-2. *Add App* → paste `https://github.com/dylancetin/vibemelo-android` → *Add*.
-3. Install. Obtainium picks up new GitHub Releases from then on.
+VibeMelo records a vocal take on your phone and turns it into notes on a piano roll. It runs the analysis core of
+[VibeMelo](https://github.com/dylancetin/vibemelo), a note-based pitch editor for the desktop, entirely on the device.
 
-Each release has one APK, `vibemelo-<version>-arm64-v8a.apk`, signed with the same key every time, so updates install
-over the previous version.
+## Features
 
-## Build locally
+- **Record** a take of up to 5 minutes with one button and a live level meter.
+- **See every note** as a blob on a pitch/time grid, with the pitch you actually sang drawn over it: scoops, drift and
+  vibrato included.
+- **Get the key and tempo**, estimated from the take.
+- **Play it back** with a moving playhead. Drag to scroll, pinch to zoom in time, *Fit* to see the whole take.
 
-Requirements: [Bun](https://bun.sh), JDK 17, Android SDK 36 (platform + build-tools), NDK `29.0.14206865`,
-CMake 3.22.1 (from the SDK manager), Python 3. Set `ANDROID_HOME`.
+The app shows notes; it doesn't edit them. For editing, use desktop
+[VibeMelo](https://github.com/dylancetin/vibemelo). It holds one take at a time and saves nothing, so a take is gone
+when you record again or close the app.
+
+## Privacy
+
+Your recordings never leave the phone. The release app doesn't have Android's `INTERNET` permission, so it can't go
+online, and every release build is checked for that. The microphone is used only while you record; leaving the app ends
+the take.
+
+## Install
+
+You need Android 8.0 or newer on a 64-bit ARM phone.
+
+**With [Obtainium](https://github.com/ImranR98/Obtainium)**, which also keeps the app up to date: choose *Add App*,
+paste `https://github.com/dylancetin/vibemelo-android`, and install.
+
+**By hand:** download the APK from the [latest release](https://github.com/dylancetin/vibemelo-android/releases/latest)
+and open it. Android asks you to allow installs from your browser or file manager the first time.
+
+All releases are signed with the same key, so new versions install over old ones.
+
+## Build from source
+
+You need [Bun](https://bun.sh), JDK 17, Python 3, and the Android SDK with platform 36, build-tools 36.0.0,
+NDK `29.0.14206865` and CMake 3.22.1. Set `ANDROID_HOME` to the SDK, and `JAVA_HOME` to the JDK if 17 isn't your default.
 
 ```sh
 git clone --recursive https://github.com/dylancetin/vibemelo-android
 cd vibemelo-android
-bun install                  # also runs `nitro-ui prepare` (generates the native bindings)
-cd android
-./gradlew :app:assembleDebug -PnitroUIAbis=x86_64   # emulator; use arm64-v8a for a phone
+bun install
+bun run android --device <adb-serial>
 ```
 
-Debug builds install as `io.github.dylancetin.vibemelo.debug` ("VibeMelo Debug"), next to the release app, and load
-the JavaScript from the dev server: run `bun run start` in the repo root and `adb reverse tcp:8081 tcp:8081` (or use
-`bun run android --device <adb-serial>`, which does all of it). If port 8081 is taken, set
-`NITRO_DEV_SERVER_URL=http://localhost:<port>` for `bun run start` and launch the app with
-`adb shell am start -n io.github.dylancetin.vibemelo.debug/io.github.dylancetin.vibemelo.MainActivity --es NitroUIDevServerURL http://localhost:<port>`.
+The last command builds, installs and starts the debug app; `adb devices` lists the serials.
+If you cloned without `--recursive`, run `git submodule update --init` first.
 
-A release build ships arm64-v8a only (`nitroUIAbis` in `android/gradle.properties`) and bundles the JavaScript:
+[docs/development.md](docs/development.md) covers release builds, signing, testing with a WAV file instead of the
+microphone, and publishing a release.
 
-```sh
-cd android && ./gradlew :app:assembleRelease
-```
+## How it works
 
-Without signing variables it is left unsigned. To sign, set `ANDROID_KEYSTORE_FILE` (a PKCS12 keystore),
-`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. On machines with little RAM add
-`-PnativeJobs=4` to cap parallel C++ compiles.
+| Path | What it is |
+| --- | --- |
+| `src/` | The UI: React and TypeScript on [NitroUI](https://nitro-ui.com) native views. The piano roll draws on a GPU canvas with [`nitro-ui-tgfx`](https://www.npmjs.com/package/nitro-ui-tgfx). |
+| `Modules/VibeMeloEngine/` | The native module: recording, playback and analysis in C++ (AAudio), plus a little Kotlin for the microphone permission and pinch gestures. |
+| `vibemelo/` | The [VibeMelo](https://github.com/dylancetin/vibemelo) repository as a submodule. Its C++20 core finds the notes, key and tempo. |
+| `android/` | The Gradle project. |
 
-### Analyse a WAV file instead of the microphone (debug builds only)
+---
 
-```sh
-app=io.github.dylancetin.vibemelo.debug
-adb push take.wav /data/local/tmp/take.wav
-adb shell "run-as $app sh -c 'mkdir -p files && cp /data/local/tmp/take.wav files/'"
-adb shell am force-stop $app
-adb shell am start -n $app/io.github.dylancetin.vibemelo.MainActivity \
-  --es wav /data/data/$app/files/take.wav
-```
-
-Release builds ignore the extra.
-
-## Cut a release
-
-```sh
-git tag v0.1.0 && git push --tags
-```
-
-The [Release workflow](.github/workflows/release.yml) builds the arm64-v8a APK, signs it with the keystore from the
-repository secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`) and the key alias
-from the repository variable `ANDROID_KEY_ALIAS`, checks the signing certificate's fingerprint and that the APK asks
-for no network access, and publishes a GitHub Release with the APK as its only asset. The build job holds the secrets
-with read-only repository access; a separate publish job, which can write releases, gets only the APK. Re-running a
-tag's workflow replaces the APK of the existing release (or publishes the draft a failed upload left). `versionName`
-is the tag without the `v`; `versionCode` is `major*10000 + minor*100 + patch`, so minor and patch stay below 100, and
-versionCode may not pass 2,100,000,000 (Android's limit). Running the workflow by hand (*Actions → Release → Run
-workflow*) makes a signed test build and uploads it as a workflow artifact without creating a release.
-
-## How it is put together
-
-- `src/` – the UI in React + TypeScript on [NitroUI](https://nitro-ui.com) native views. The piano roll
-  (`src/PianoRoll.tsx`) draws on a GPU canvas with [`nitro-ui-tgfx`](https://www.npmjs.com/package/nitro-ui-tgfx).
-- `Modules/VibeMeloEngine/` – a local Nitro module:
-  - `VoiceEngine` (C++, `cpp/HybridVoiceEngine.cpp`): AAudio capture and playback of one mono take at the device
-    rate, a WAV reader, and the analysis (`vm::analyzeAudio`, `vm::detectKey`, `vm::detectTempo`) returned as a
-    Promise. Audio callbacks don't lock or allocate.
-  - `DeviceBridge` (Kotlin): the microphone permission, pinch events (NitroUI has no pinch recognizer), and the debug
-    WAV path.
-  - `android/nitro-ui.cmake` compiles VibeMelo's `Source/Core/**/*.cpp` (plain C++20, no JUCE) from the `vibemelo`
-    submodule into the app.
-- `vibemelo/` – the VibeMelo repository as a git submodule, used read-only.
-- `android/` – the app's Gradle project (application id `io.github.dylancetin.vibemelo`).
-
-Colours come from VibeMelo's own theme (`vibemelo/Source/UI/Theme.h`).
+<sub>The takes in the screenshots are synthesised test recordings of "Ode to Joy" and "Amazing Grace".</sub>
